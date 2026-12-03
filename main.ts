@@ -499,6 +499,160 @@ const dc = new Uint8Array(W).fill(1);
 return visit(start, 0, dr, dc);
 }
 }
+
+// --- Belief propagation (rescues 60-70 puzzles v1 DFS cannot crack) ---
+// Weighted counting DP: out[c] = log-odds cell c is filled, under this line clue + incoming odds.
+function bpLM(L, clue, odds, out, sc) {
+const k = clue.length;
+const W1 = L + 1, W2 = L + 2;
+const fwd = sc.fwd, bwd = sc.bwd, lP = sc.lP;
+const NEG = -1e18;
+const la = (a, b) => {
+if (a < NEG / 2) return b;
+if (b < NEG / 2) return a;
+if (a < b) { const t = a; a = b; b = t; }
+const d = a - b;
+if (d > 30) return a;
+return a + Math.log1p(Math.exp(-d));
+};
+lP[0] = 0;
+for (let i = 0; i < L; i++) lP[i + 1] = lP[i] + Math.log(odds[i]);
+for (let i = 0; i <= L; i++) fwd[i] = 0;
+for (let j = 1; j <= k; j++) {
+const len = clue[j - 1];
+const base = j * W1, prevB = (j - 1) * W1;
+fwd[base] = NEG;
+for (let i = 1; i <= L; i++) {
+let v = fwd[base + i - 1];
+const s = i - len;
+if (s >= 0) {
+let w;
+if (j === 1) w = 0;
+else if (s === 0) w = NEG;
+else w = fwd[prevB + s - 1];
+if (w > NEG / 2) { w += lP[i] - lP[s]; v = la(v, w); }
+}
+fwd[base + i] = v;
+}
+}
+const total = fwd[k * W1 + L];
+if (total < NEG / 2) return false;
+for (let i = 0; i <= L; i++) bwd[k * W2 + i] = 0;
+for (let j = 0; j < k; j++) bwd[j * W2 + L] = NEG;
+for (let j = k - 1; j >= 0; j--) {
+const len = clue[j];
+const base = j * W2, next = (j + 1) * W2;
+for (let i = L - 1; i >= 0; i--) {
+let v = bwd[base + i + 1];
+const e = i + len;
+if (e <= L) {
+let w;
+if (j === k - 1) w = 0;
+else if (e >= L) w = NEG;
+else w = bwd[next + e + 1];
+if (w > NEG / 2) { w += lP[e] - lP[i]; v = la(v, w); }
+}
+bwd[base + i] = v;
+}
+}
+for (let c = 0; c < L; c++) {
+let logF = NEG;
+for (let j = 0; j < k; j++) {
+const len = clue[j];
+for (let s = Math.max(0, c - len + 1); s <= c && s + len <= L; s++) {
+const e = s + len;
+let left;
+if (j === 0) left = 0;
+else if (s === 0) continue;
+else left = fwd[j * W1 + s - 1];
+if (left < NEG / 2) continue;
+let right;
+if (j === k - 1) right = 0;
+else if (e >= L) continue;
+else right = bwd[(j + 1) * W2 + e + 1];
+if (right < NEG / 2) continue;
+logF = la(logF, left + (lP[e] - lP[s]) + right);
+}
+}
+let logE = NEG;
+for (let j = 0; j <= k; j++) {
+const a = fwd[j * W1 + c];
+const b = bwd[j * W2 + c + 1];
+if (a < NEG / 2 || b < NEG / 2) continue;
+logE = la(logE, a + b);
+}
+out[c] = logF - logE;
+}
+return true;
+}
+function bpRun(p, iters, damp, fixed, sc) {
+const W = p.width, H = p.height, N = W * H;
+const rMsg = new Float64Array(N);
+const cMsg = new Float64Array(N);
+const odds = sc.odds, out = sc.out, newR = sc.newR, newC = sc.newC;
+for (let it = 0; it < iters; it++) {
+for (let y = 0; y < H; y++) {
+for (let x = 0; x < W; x++) {
+const f = fixed ? fixed[y * W + x] : 0;
+odds[x] = f === 1 ? Math.exp(8) : f === 2 ? Math.exp(-8) : Math.exp(Math.max(-8, Math.min(8, cMsg[y * W + x])));
+}
+bpLM(W, p.rows[y], odds, out, sc);
+for (let x = 0; x < W; x++) newR[y * W + x] = out[x] - cMsg[y * W + x];
+}
+for (let x = 0; x < W; x++) {
+for (let y = 0; y < H; y++) {
+const f = fixed ? fixed[y * W + x] : 0;
+odds[y] = f === 1 ? Math.exp(8) : f === 2 ? Math.exp(-8) : Math.exp(Math.max(-8, Math.min(8, rMsg[y * W + x])));
+}
+bpLM(H, p.cols[x], odds, out, sc);
+for (let y = 0; y < H; y++) newC[y * W + x] = out[y] - rMsg[y * W + x];
+}
+for (let i = 0; i < N; i++) {
+rMsg[i] = damp * rMsg[i] + (1 - damp) * newR[i];
+cMsg[i] = damp * cMsg[i] + (1 - damp) * newC[i];
+}
+}
+const belief = new Float64Array(N);
+for (let i = 0; i < N; i++) belief[i] = rMsg[i] + cMsg[i];
+return belief;
+}
+// BP decimation: fix the most confident cells (threshold 5), propagate, repeat.
+// Returns {grid, solved} or null on contradiction.
+function bpDec(s, p) {
+const W = p.width, H = p.height, N = W * H;
+const L = Math.max(W, H);
+let K = 0;
+for (const c of p.rows) if (c.length > K) K = c.length;
+for (const c of p.cols) if (c.length > K) K = c.length;
+const sc = {
+fwd: new Float64Array((K + 1) * (L + 1)),
+bwd: new Float64Array((K + 1) * (L + 2)),
+lP: new Float64Array(L + 1),
+odds: new Float64Array(L),
+out: new Float64Array(L),
+newR: new Float64Array(N),
+newC: new Float64Array(N),
+};
+const fixed = new Int8Array(N);
+const cands = [];
+for (let round = 0; round < 40; round++) {
+const belief = bpRun(p, 15, 0.5, fixed, sc);
+cands.length = 0;
+for (let i = 0; i < N; i++) if (fixed[i] === 0) cands.push(i);
+if (cands.length === 0) return { grid: fixed.slice(), solved: true };
+cands.sort((a, b) => Math.abs(belief[b]) - Math.abs(belief[a]));
+let take = Math.min(100, cands.length);
+while (take > 0 && Math.abs(belief[cands[take - 1]]) <= 5) take--;
+if (take === 0) break;
+for (let t = 0; t < take; t++) fixed[cands[t]] = belief[cands[t]] > 0 ? 1 : 2;
+const grid = fixed.slice();
+const st = s.pa(grid);
+if (st === 'contradiction') return null;
+for (let i = 0; i < N; i++) if (grid[i] !== 0) fixed[i] = grid[i];
+if (st === 'solved') return { grid, solved: true };
+}
+return { grid: fixed.slice(), solved: false };
+}
 function sp(puzzle) {
 const s = new Sv(puzzle);
 const W = puzzle.width;
@@ -522,6 +676,15 @@ const rnd = a === 0 ? null : mb(1000 + a * 7919 + W * 131 + H * 17);
 const sol = s.sh(grid.slice(), nb, -1, rnd, side <= 50, side <= 50 ? 'M' : 'first');
 if (sol) return { grid: sol, solved: true };
 if (s.wk >= s.wl) break;
+}
+if (side > 50) {
+const dec = bpDec(s, puzzle);
+if (dec) {
+if (dec.solved) return { grid: dec.grid, solved: true };
+s.wl = s.wk + 3000000;
+const sol2 = s.sh(dec.grid.slice(), 20000, -1, null, true, 'M');
+if (sol2) return { grid: sol2, solved: true };
+}
 }
 return { grid, solved: false };
 }
