@@ -635,11 +635,13 @@ newC: new Float64Array(N),
 };
 const fixed = new Int8Array(N);
 const cands = [];
+let lastBelief = null;
 for (let round = 0; round < 40; round++) {
 const belief = bpRun(p, 15, 0.5, fixed, sc);
+lastBelief = belief;
 cands.length = 0;
 for (let i = 0; i < N; i++) if (fixed[i] === 0) cands.push(i);
-if (cands.length === 0) return { grid: fixed.slice(), solved: true };
+if (cands.length === 0) return { grid: fixed.slice(), solved: true, belief: null };
 cands.sort((a, b) => Math.abs(belief[b]) - Math.abs(belief[a]));
 let take = Math.min(100, cands.length);
 while (take > 0 && Math.abs(belief[cands[take - 1]]) <= 5) take--;
@@ -649,9 +651,39 @@ const grid = fixed.slice();
 const st = s.pa(grid);
 if (st === 'contradiction') return null;
 for (let i = 0; i < N; i++) if (grid[i] !== 0) fixed[i] = grid[i];
-if (st === 'solved') return { grid, solved: true };
+if (st === 'solved') return { grid, solved: true, belief: null };
 }
-return { grid: fixed.slice(), solved: false };
+return { grid: fixed.slice(), solved: false, belief: lastBelief };
+}
+// Belief-ordered DFS on the decimated remainder (v1 sh thrashes here).
+function bpDfs(s, start, belief, nb) {
+let nodes = 0;
+const visit = (g) => {
+if (nodes >= nb) return null;
+nodes++;
+const grid = g.slice();
+const st = s.pa(grid);
+if (st === 'contradiction') return null;
+if (st === 'solved') return grid;
+let best = -1, bestAbs = -1;
+for (let i = 0; i < grid.length; i++) {
+if (grid[i] === 0) {
+const a = belief ? Math.abs(belief[i]) : 0;
+if (a > bestAbs) { bestAbs = a; best = i; }
+}
+}
+if (best < 0) return null;
+const order = belief && belief[best] > 0 ? [1, 2] : [2, 1];
+for (let v = 0; v < order.length; v++) {
+const g2 = grid.slice();
+g2[best] = order[v];
+const res = visit(g2);
+if (res) return res;
+if (nodes >= nb) return null;
+}
+return null;
+};
+return visit(start);
 }
 function sp(puzzle) {
 const s = new Sv(puzzle);
@@ -660,12 +692,12 @@ const H = puzzle.height;
 const side = Math.max(W, H);
 const grid = new Int8Array(W * H);
 let st = s.pa(grid);
-if (st === 'solved') return { grid, solved: true };
+if (st === 'solved') return { grid, solved: true, belief: null };
 if (st === 'contradiction') return { grid, solved: false };
 if (side <= 50) {
 const probeCap = side <= 30 ? 60000 : 460000;
 st = s.pb(grid, probeCap);
-if (st === 'solved') return { grid, solved: true };
+if (st === 'solved') return { grid, solved: true, belief: null };
 if (st === 'contradiction') return { grid, solved: false };
 }
 const attempts = side <= 50 ? 3 : 1;
@@ -681,8 +713,7 @@ if (side > 50) {
 const dec = bpDec(s, puzzle);
 if (dec) {
 if (dec.solved) return { grid: dec.grid, solved: true };
-s.wl = s.wk + 3000000;
-const sol2 = s.sh(dec.grid.slice(), 20000, -1, null, true, 'M');
+const sol2 = bpDfs(s, dec.grid.slice(), dec.belief, 5000);
 if (sol2) return { grid: sol2, solved: true };
 }
 }
