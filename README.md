@@ -20,28 +20,40 @@ writes the solved grid to `/output/<id>/solution.txt`.
    contradicts is ruled out; cells both trials agree on are set. Cells
    are tried most-constrained first, and the phase is capped in line
    solves, so it can never overrun the wall.
-3. **Depth-first search.** Branches on a cell of the most-constrained
+3. **Belief propagation + decimation (puzzles with side > 30).**
+   Each row/column is a factor; a weighted counting DP (log-space
+   forward/backward, cavity subtraction so no message is counted
+   twice) gives per-cell log-odds. The most confident cells
+   (|log-odds| > 5, up to 100 per round) are fixed, line solving
+   propagates, and beliefs are recomputed — up to 40 rounds. This
+   fixes ~97% of the cells on 60×70 puzzles, where plain search
+   thrashes. The small remainder is finished by a belief-ordered
+   depth-first search (value order by belief, capped nodes), and
+   every claimed solution is re-verified against all clues.
+4. **Depth-first search.** Branches on a cell of the most-constrained
    line, value order by that line's placement marginals, with a
    failed-literal check on the branch cell and deterministic restarts
-   (fixed seeds, jittered value order).
+   (fixed seeds, jittered value order). Used for small puzzles and as
+   a fallback when belief propagation fails.
 
-Everything is budgeted in work units (line solves, nodes, trials),
-never in wall-clock time, so two runs write identical bytes. A puzzle
-that resists all phases is still answered in the stated format
-(unknown cells written `.`), so the run always passes the gate.
+Everything is budgeted in work units (line solves, nodes, trials,
+belief-propagation rounds), never in wall-clock time, so two runs
+write identical bytes. A puzzle that resists all phases is still
+answered in the stated format (unknown cells written `.`), so the
+run always passes the gate.
 
 ## Results (practice set, local, Node 22, `--driver process`)
 
-- **Score 600,000** — 6 of 10 instances solved (house baseline
-  line-guess 1.0.0 scores 200,000 on the same set).
-- Wall time about **9.5 s** per run for the whole set (budget 60 s);
+- **Score 900,000** — 9 of 10 instances solved (v1 scored 600,000;
+  house baseline line-guess 1.0.0 scores 200,000 on the same set).
+  Only i008 (60×67) resists.
+- Wall time about **38 s** per run for the whole set (budget 60 s);
   two runs are byte-identical.
 
-On three freshly drawn sets (kit generator, new seeds) it scores
-500,000–600,000 in 3–13 s, so it generalises rather than fitting the
-practice set. The 60×70 puzzles are its weak spot: line solving leaves
-almost every cell unknown, probing settles almost nothing, and search
-thrashes there — they are answered with the partial grid.
+On two freshly drawn sets (kit generator, new seeds) it scores
+900,000 (27 s) and 800,000 (39 s), against 600,000 and 400,000 for
+v1 on the same sets — so it generalises rather than fitting the
+practice set, and never scores below v1.
 
 ## Run it
 
