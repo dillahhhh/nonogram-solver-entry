@@ -651,12 +651,12 @@ const grid = fixed.slice();
 const st = s.pa(grid);
 if (st === 'contradiction') return null;
 for (let i = 0; i < N; i++) if (grid[i] !== 0) fixed[i] = grid[i];
-if (st === 'solved') return { grid, solved: true, belief: null };
+if (st === 'solved') { if (vf(p, grid)) return { grid, solved: true, belief: null }; return null; }
 }
 return { grid: fixed.slice(), solved: false, belief: lastBelief };
 }
 // Belief-ordered DFS on the decimated remainder (v1 sh thrashes here).
-function bpDfs(s, start, belief, nb) {
+function bpDfs(s, p, start, belief, nb) {
 let nodes = 0;
 const visit = (g) => {
 if (nodes >= nb) return null;
@@ -664,7 +664,7 @@ nodes++;
 const grid = g.slice();
 const st = s.pa(grid);
 if (st === 'contradiction') return null;
-if (st === 'solved') return grid;
+if (st === 'solved') return vf(p, grid) ? grid : null;
 let best = -1, bestAbs = -1;
 for (let i = 0; i < grid.length; i++) {
 if (grid[i] === 0) {
@@ -698,7 +698,7 @@ if (side > 30) {
 const dec = bpDec(s, puzzle);
 if (dec) {
 if (dec.solved) return { grid: dec.grid, solved: true };
-const sol2 = bpDfs(s, dec.grid.slice(), dec.belief, 2000);
+const sol2 = bpDfs(s, puzzle, dec.grid.slice(), dec.belief, 2000);
 if (sol2) return { grid: sol2, solved: true };
 }
 }
