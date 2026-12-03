@@ -713,7 +713,7 @@ if (side > 50) {
 const dec = bpDec(s, puzzle);
 if (dec) {
 if (dec.solved) return { grid: dec.grid, solved: true };
-const sol2 = bpDfs(s, dec.grid.slice(), dec.belief, 5000);
+const sol2 = bpDfs(s, dec.grid.slice(), dec.belief, 2000);
 if (sol2) return { grid: sol2, solved: true };
 }
 }
