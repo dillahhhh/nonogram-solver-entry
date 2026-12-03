@@ -692,12 +692,20 @@ const H = puzzle.height;
 const side = Math.max(W, H);
 const grid = new Int8Array(W * H);
 let st = s.pa(grid);
-if (st === 'solved') return { grid, solved: true, belief: null };
+if (st === 'solved') return { grid, solved: true };
 if (st === 'contradiction') return { grid, solved: false };
+if (side > 30) {
+const dec = bpDec(s, puzzle);
+if (dec) {
+if (dec.solved) return { grid: dec.grid, solved: true };
+const sol2 = bpDfs(s, dec.grid.slice(), dec.belief, 2000);
+if (sol2) return { grid: sol2, solved: true };
+}
+}
 if (side <= 50) {
 const probeCap = side <= 30 ? 60000 : 460000;
 st = s.pb(grid, probeCap);
-if (st === 'solved') return { grid, solved: true, belief: null };
+if (st === 'solved') return { grid, solved: true };
 if (st === 'contradiction') return { grid, solved: false };
 }
 const attempts = side <= 50 ? 3 : 1;
@@ -708,14 +716,6 @@ const rnd = a === 0 ? null : mb(1000 + a * 7919 + W * 131 + H * 17);
 const sol = s.sh(grid.slice(), nb, -1, rnd, side <= 50, side <= 50 ? 'M' : 'first');
 if (sol) return { grid: sol, solved: true };
 if (s.wk >= s.wl) break;
-}
-if (side > 50) {
-const dec = bpDec(s, puzzle);
-if (dec) {
-if (dec.solved) return { grid: dec.grid, solved: true };
-const sol2 = bpDfs(s, dec.grid.slice(), dec.belief, 2000);
-if (sol2) return { grid: sol2, solved: true };
-}
 }
 return { grid, solved: false };
 }
